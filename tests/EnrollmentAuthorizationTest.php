@@ -32,6 +32,7 @@ use Componenta\Auth\Totp\TotpManagerInterface;
 use Componenta\Auth\Totp\Tests\Support\SqliteDatabaseFixture;
 use OTPHP\TOTP;
 use Psr\Http\Message\ResponseFactoryInterface;
+use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\StreamInterface;
 
 final class EnrollmentAuthorizationTest extends TestCase
@@ -39,7 +40,7 @@ final class EnrollmentAuthorizationTest extends TestCase
     /** @return iterable<string, array{string}> */
     public static function responseStreams(): iterable
     {
-        foreach (['complete', 'partial', 'stalled', 'throwing'] as $mode) {
+        foreach (['complete', 'partial', 'stalled', 'throwing', 'not-writable', 'header-failure'] as $mode) {
             yield $mode => [$mode];
         }
     }
@@ -57,6 +58,7 @@ final class EnrollmentAuthorizationTest extends TestCase
         };
         $failure = new \RuntimeException('Synthetic enrollment response stream failed.');
         $stream = $this->createStub(StreamInterface::class);
+        $stream->method('isWritable')->willReturn($mode !== 'not-writable');
         $stream->method('write')->willReturnCallback(
             static function (string $bytes) use ($mode, $sink, $failure): int {
                 if (++$sink->calls > 1) {
@@ -67,7 +69,7 @@ final class EnrollmentAuthorizationTest extends TestCase
                         throw $failure;
                     }
                 }
-                $written = $mode === 'complete' ? strlen($bytes) : min(7, strlen($bytes));
+                $written = in_array($mode, ['complete', 'header-failure'], true) ? strlen($bytes) : min(7, strlen($bytes));
                 $sink->body .= substr($bytes, 0, $written);
 
                 return $written;
@@ -75,11 +77,25 @@ final class EnrollmentAuthorizationTest extends TestCase
         );
         $stream->method('__toString')->willReturnCallback(static fn(): string => $sink->body);
         $responses = $this->createStub(ResponseFactoryInterface::class);
-        $responses->method('createResponse')->willReturn(new Response(200, [], $stream));
+        if ($mode === 'header-failure') {
+            $staged = $this->createStub(ResponseInterface::class);
+            $staged->method('getBody')->willReturn($stream);
+            $staged->method('withHeader')->willReturnCallback(
+                static function (string $name, mixed $value) use ($failure, $staged): ResponseInterface {
+                    if ($name === 'Pragma') {
+                        throw $failure;
+                    }
+                    return $staged;
+                },
+            );
+            $responses->method('createResponse')->willReturn($staged);
+        } else {
+            $responses->method('createResponse')->willReturn(new Response(200, [], $stream));
+        }
         $handler = new TotpEnrollmentStartHandler($totp, $responses, $gate, 'Example');
         $request = $request->withParsedBody(['label' => 'User']);
 
-        if (in_array($mode, ['stalled', 'throwing'], true)) {
+        if (!in_array($mode, ['complete', 'partial'], true)) {
             $observed = null;
             try {
                 $handler->handle($request);
@@ -89,10 +105,16 @@ final class EnrollmentAuthorizationTest extends TestCase
 
             self::assertInstanceOf(\RuntimeException::class, $observed,
                 'A truncated enrollment response must not be returned as success.');
-            if ($mode === 'throwing') {
-                self::assertSame($failure, $observed);
+            if ($mode === 'header-failure') {
+                self::assertInstanceOf(\Componenta\Auth\Http\Exception\TransportException::class, $observed);
+                self::assertSame('Could not apply authentication response headers.', $observed->getMessage());
+            } else {
+                self::assertSame('Could not write a complete authentication response.', $observed->getMessage());
             }
-            self::assertSame(2, $sink->calls);
+            self::assertNull($observed->getPrevious());
+            if ($mode === 'not-writable') {
+                self::assertSame('', $sink->body);
+            }
 
             return;
         }
@@ -102,11 +124,12 @@ final class EnrollmentAuthorizationTest extends TestCase
         self::assertSame(200, $response->getStatusCode());
         self::assertJson((string) $response->getBody());
         self::assertSame([
-            'secret' => $enrollment->secret,
-            'provisioning_uri' => $enrollment->provisioningUri,
+            'secret' => 'synthetic-secret',
+            'provisioning_uri' => 'otpauth://totp/Example?secret=synthetic',
         ], json_decode((string) $response->getBody(), true, flags: JSON_THROW_ON_ERROR));
         self::assertSame('application/json', $response->getHeaderLine('Content-Type'));
-        self::assertStringContainsString('no-store', $response->getHeaderLine('Cache-Control'));
+        self::assertSame('no-store', $response->getHeaderLine('Cache-Control'));
+        self::assertSame('no-cache', $response->getHeaderLine('Pragma'));
     }
 
     #[DataProvider('requests')]

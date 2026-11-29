@@ -38,3 +38,7 @@ valid Origin/Referer evidence and an admitted CSRF token.
 
 Upgrade these packages together. Session issuance uses the shared Componenta
 Auth session APIs. See [CHANGELOG.md](CHANGELOG.md) for migration details.
+
+Enrollment JSON uses the shared Auth HTTP JSON body and response header
+helpers. Serialization, stream and header failures do not report a successful
+enrollment response and are sanitized without retaining secret-bearing causes.

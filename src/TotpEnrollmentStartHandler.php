@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Componenta\Auth\Totp;
 
+use Componenta\Auth\Http\CredentialResponseHeaders;
+use Componenta\Auth\Http\JsonResponseBody;
 use Componenta\Auth\Session\Http\FactorManagementGuard;
 use Componenta\Identity\IdentityInterface;
 use Psr\Http\Message\ResponseFactoryInterface;
@@ -57,9 +59,6 @@ final readonly class TotpEnrollmentStartHandler implements RequestHandlerInterfa
             'provisioning_uri' => $enrollment->provisioningUri,
         ]);
 
-        return $response
-            ->withHeader('Content-Type', 'application/json')
-            ->withHeader('Cache-Control', 'no-store')
-            ->withHeader('Pragma', 'no-cache');
+        return CredentialResponseHeaders::applyJson($response);
     }
 }
