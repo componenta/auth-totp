@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Componenta\Auth\Totp;
 
+use Componenta\Auth\Http\CredentialResponseHeaders;
 use Componenta\Auth\Session\Http\FactorManagementGuard;
 use Componenta\Identity\IdentityInterface;
 use Psr\Http\Message\ResponseFactoryInterface;
@@ -32,18 +33,17 @@ final readonly class TotpEnrollmentConfirmHandler implements RequestHandlerInter
         $body = $request->getParsedBody();
         $code = is_array($body) ? ($body['code'] ?? null) : null;
 
-        if (
-            !$identity instanceof IdentityInterface
-            || !is_string($code)
-            || !$this->totp->confirmEnrollment($identity->uuid, $code)
-        ) {
-            return $this->responses->createResponse(400)
-                ->withHeader('Cache-Control', 'no-store')
-                ->withHeader('Pragma', 'no-cache');
+        if (!$identity instanceof IdentityInterface || !is_string($code)) {
+            return CredentialResponseHeaders::apply($this->responses->createResponse(400));
         }
 
-        return $this->responses->createResponse(204)
-            ->withHeader('Cache-Control', 'no-store')
-            ->withHeader('Pragma', 'no-cache');
+        // Prepare the successful response before activating the factor.
+        $response = CredentialResponseHeaders::apply($this->responses->createResponse(204));
+
+        if (!$this->totp->confirmEnrollment($identity->uuid, $code)) {
+            return CredentialResponseHeaders::apply($this->responses->createResponse(400));
+        }
+
+        return $response;
     }
 }

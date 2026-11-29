@@ -301,6 +301,71 @@ final class EnrollmentAuthorizationTest extends TestCase
         ), 'An unsuccessful response must not replace the previously issued pending enrollment.');
     }
 
+    /** @return iterable<string, array{string}> */
+    public static function confirmationPreparationFailures(): iterable
+    {
+        yield 'response factory' => ['factory'];
+        yield 'cache header' => ['Cache-Control'];
+        yield 'pragma header' => ['Pragma'];
+    }
+
+    #[DataProvider('confirmationPreparationFailures')]
+    public function testFailedConfirmationResponseLeavesFactorPendingAndRetryable(string $stage): void
+    {
+        if (!extension_loaded('pdo_sqlite')) {
+            self::markTestSkipped('pdo_sqlite is required.');
+        }
+
+        [$gate, $request, $normalResponses, $identity] = $this->context('allowed');
+        $clock = new FrozenClock('2030-01-01T00:00:00+00:00', 'UTC');
+        $totp = new DatabaseTotpManager(
+            SqliteDatabaseFixture::create(),
+            $clock,
+            new TotpKeyring('current', ['current' => str_repeat('k', 32)]),
+        );
+        $pending = $totp->beginEnrollment($identity->uuid, 'User', 'Example');
+        $request = $request->withParsedBody([
+            'code' => TOTP::createFromSecret($pending->secret, $clock)->now(),
+        ]);
+        $failure = new \RuntimeException('Synthetic confirmation response failure.');
+        $responses = $this->createMock(ResponseFactoryInterface::class);
+        $factory = $responses->expects(self::once())->method('createResponse')->with(204);
+        if ($stage === 'factory') {
+            $factory->willThrowException($failure);
+        } else {
+            $staged = $this->createStub(ResponseInterface::class);
+            $staged->method('withHeader')->willReturnCallback(
+                static function (string $name, mixed $value) use ($stage, $staged, $failure): ResponseInterface {
+                    if ($name === $stage) {
+                        throw $failure;
+                    }
+                    return $staged;
+                },
+            );
+            $factory->willReturn($staged);
+        }
+
+        try {
+            (new TotpEnrollmentConfirmHandler($totp, $responses, $gate))->handle($request);
+            self::fail('A failed response must not activate the factor.');
+        } catch (\RuntimeException $observed) {
+            if ($stage === 'factory') {
+                self::assertSame($failure, $observed);
+            } else {
+                self::assertInstanceOf(\Componenta\Auth\Http\Exception\TransportException::class, $observed);
+                self::assertSame('Could not apply authentication response headers.', $observed->getMessage());
+                self::assertNull($observed->getPrevious());
+            }
+        }
+
+        self::assertNull($totp->find($identity->uuid));
+        $retried = (new TotpEnrollmentConfirmHandler($totp, $normalResponses, $gate))->handle($request);
+        self::assertSame(204, $retried->getStatusCode());
+        self::assertSame('no-store', $retried->getHeaderLine('Cache-Control'));
+        self::assertSame('no-cache', $retried->getHeaderLine('Pragma'));
+        self::assertNotNull($totp->find($identity->uuid));
+    }
+
     private function context(string $case): array
     {
         $uuids = new UuidFactory();

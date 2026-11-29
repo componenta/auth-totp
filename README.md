@@ -50,3 +50,8 @@ TotpManagerInterface implementations must honor the optional fourth
 preparation callback before persisting; see CHANGELOG.md. A response must only
 be delivered after persistence succeeds. Delivery failures after persistence
 cannot be rolled back by this contract.
+
+Enrollment confirmation prepares its 204 response, including non-cacheable
+headers, before calling the manager to activate the pending factor. A response
+factory or header failure leaves the factor pending and retryable; a network
+failure after activation cannot be rolled back by this guarantee.
