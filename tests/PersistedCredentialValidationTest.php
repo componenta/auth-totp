@@ -133,6 +133,58 @@ final class PersistedCredentialValidationTest extends TestCase
         self::assertFalse($this->manager->verify($this->subject, $code));
     }
 
+    public function testInvalidPendingTimestampCannotActivateFactor(): void
+    {
+        $enrollment = $this->manager->beginEnrollment($this->subject, 'user@example.test', 'Example');
+        $code = $this->otp($enrollment)->now();
+
+        foreach (['2029-12-32 00:00:00', '2029-12-31 24:00:00.000000'] as $createdAt) {
+            $this->database->update('auth_totp_credentials')
+                ->where('subject_uuid', $this->subject->toString())
+                ->values(['pending_created_at' => $createdAt])->run();
+            $before = $this->row();
+
+            try {
+                $this->manager->confirmEnrollment($this->subject, $code);
+                self::fail('Invalid stored timestamp was accepted.');
+            } catch (\UnexpectedValueException $exception) {
+                self::assertSame('Persisted TOTP timestamp is invalid.', $exception->getMessage());
+            }
+
+            self::assertSame($before, $this->row());
+        }
+
+        $this->database->update('auth_totp_credentials')
+            ->where('subject_uuid', $this->subject->toString())
+            ->values(['pending_created_at' => '2029-12-31 23:59:59.5'])->run();
+        self::assertTrue($this->manager->confirmEnrollment($this->subject, $code));
+    }
+
+    public function testInvalidActiveTimestampCannotAuthorizeVerification(): void
+    {
+        $enrollment = $this->manager->beginEnrollment($this->subject, 'user@example.test', 'Example');
+        $otp = $this->otp($enrollment);
+        self::assertTrue($this->manager->confirmEnrollment($this->subject, $otp->now()));
+        $this->clock->advance('+30 seconds');
+        $this->database->update('auth_totp_credentials')
+            ->where('subject_uuid', $this->subject->toString())
+            ->values(['enabled_at' => '2029-12-31 24:00:00'])->run();
+        $before = $this->row();
+
+        try {
+            $this->manager->verify($this->subject, $otp->now());
+            self::fail('Invalid stored timestamp was accepted.');
+        } catch (\UnexpectedValueException $exception) {
+            self::assertSame('Persisted TOTP timestamp is invalid.', $exception->getMessage());
+        }
+
+        self::assertSame($before, $this->row());
+        $this->database->update('auth_totp_credentials')
+            ->where('subject_uuid', $this->subject->toString())
+            ->values(['enabled_at' => '2030-01-01 00:00:00.0'])->run();
+        self::assertTrue($this->manager->verify($this->subject, $otp->now()));
+    }
+
     private function assertInvalidCredential(callable $operation): void
     {
         $failure = null;

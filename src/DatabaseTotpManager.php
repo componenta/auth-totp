@@ -486,7 +486,7 @@ final readonly class DatabaseTotpManager implements TotpManagerInterface
                 $timezone,
             );
 
-            if ($date instanceof DateTimeImmutable) {
+            if ($date instanceof DateTimeImmutable && DateTimeImmutable::getLastErrors() === false) {
                 return $date;
             }
         }
