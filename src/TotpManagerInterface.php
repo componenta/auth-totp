@@ -14,7 +14,9 @@ interface TotpManagerInterface
      * once with the proposed enrollment before any persistent change. Failure
      * in that callback must preserve the previous pending enrollment. The
      * callback may stage output, but must not publish it or mutate enrollment
-     * state. A failed operation's staged output must be discarded.
+     * state. A failed operation's staged output must be discarded. Return only
+     * an enrollment that remains unexpired at issuance completion. A failure
+     * must not disable the active factor.
      *
      * @param (\Closure(TotpEnrollment): void)|null $prepare
      */

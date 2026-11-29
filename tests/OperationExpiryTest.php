@@ -18,6 +18,101 @@ use Psr\Log\AbstractLogger;
 
 final class OperationExpiryTest extends TestCase
 {
+    /** @return iterable<string, array{string, int, bool}> */
+    public static function creationDelays(): iterable
+    {
+        foreach (['insert', 'commit'] as $boundary) {
+            yield $boundary . ' before expiry' => [$boundary, 59, true];
+            yield $boundary . ' at expiry' => [$boundary, 60, false];
+            yield $boundary . ' after expiry' => [$boundary, 61, false];
+        }
+    }
+
+    #[DataProvider('creationDelays')]
+    public function testEnrollmentIssuancePreservesActiveFactorAndRejectsExpiredPendingSecret(
+        string $boundary,
+        int $delay,
+        bool $accepted,
+    ): void {
+        [$database, $driver, $clock] = self::database();
+        $manager = self::manager($database, $clock);
+        $subject = Uuid::fromString('018f6d5d-3f7a-7a9b-8c2f-123456789abc');
+        $active = $manager->beginEnrollment($subject, 'user', 'Example');
+        $activeOtp = TOTP::createFromSecret($active->secret, $clock);
+        self::assertTrue($manager->confirmEnrollment($subject, $activeOtp->now()));
+        $manager->beginEnrollment($subject, 'user', 'Example');
+        $before = $database->select()->from('auth_totp_credentials')
+            ->where('subject_uuid', $subject->toString())->run()->fetch();
+        self::assertIsArray($before);
+        self::assertNotNull($before['pending_ciphertext']);
+
+        $clock->advance('+1 second');
+        $logger = new class($clock, $boundary, $delay) extends AbstractLogger {
+            public bool $advanced = false;
+
+            public function __construct(
+                private FrozenClock $clock,
+                private string $boundary,
+                private int $delay,
+            ) {}
+
+            public function log($level, string|\Stringable $message, array $context = []): void
+            {
+                $sql = (string) $message;
+                $matches = $this->boundary === 'insert'
+                    ? str_starts_with($sql, 'INSERT') && str_contains($sql, 'auth_totp_credentials')
+                    : $sql === 'Commit transaction';
+                if (!$this->advanced && $matches) {
+                    $this->advanced = true;
+                    $this->clock->advance(sprintf('+%d seconds', $this->delay));
+                }
+            }
+        };
+        $driver->setLogger($logger);
+        $enrollment = null;
+        $failure = null;
+        $prepared = 0;
+        try {
+            $enrollment = $manager->beginEnrollment(
+                $subject, 'user', 'Example',
+                static function (\Componenta\Auth\Totp\TotpEnrollment $proposed) use (&$prepared): void {
+                    ++$prepared;
+                },
+            );
+        } catch (\RuntimeException $exception) {
+            $failure = $exception;
+        }
+
+        self::assertTrue($logger->advanced, 'The delayed write or commit must be reached.');
+        self::assertSame(1, $prepared);
+        self::assertSame($accepted, $enrollment !== null);
+        $after = $database->select()->from('auth_totp_credentials')
+            ->where('subject_uuid', $subject->toString())->run()->fetch();
+        self::assertIsArray($after);
+        foreach (['active_key_id', 'active_nonce', 'active_ciphertext', 'active_digits', 'active_period', 'active_digest', 'enabled_at', 'last_used_step'] as $column) {
+            self::assertSame($before[$column], $after[$column]);
+        }
+
+        if ($accepted) {
+            self::assertNull($failure);
+            self::assertNotNull($enrollment);
+            self::assertNotSame($before['pending_ciphertext'], $after['pending_ciphertext']);
+            self::assertTrue($manager->verify($subject, $activeOtp->now()));
+            self::assertTrue($manager->confirmEnrollment($subject, TOTP::createFromSecret($enrollment->secret, $clock)->now()));
+        } else {
+            self::assertInstanceOf(\RuntimeException::class, $failure);
+            self::assertSame('TOTP enrollment expired before issuance completed.', $failure->getMessage());
+            if ($boundary === 'insert') {
+                self::assertSame($before, $after, 'A late insert must roll back replacement.');
+            } else {
+                foreach (['pending_key_id', 'pending_nonce', 'pending_ciphertext', 'pending_digits', 'pending_period', 'pending_digest', 'pending_created_at'] as $column) {
+                    self::assertNull($after[$column], 'Committed expired pending state must be cancelled.');
+                }
+            }
+            self::assertTrue($manager->verify($subject, $activeOtp->now()));
+        }
+    }
+
     /** @return iterable<string, array{int, bool, bool}> */
     public static function enrollmentDelays(): iterable
     {

@@ -83,29 +83,48 @@ final readonly class DatabaseTotpManager implements TotpManagerInterface
         if ($prepare !== null) {
             $prepare($enrollment);
         }
-        $now = $this->format($this->now());
+        $startedAt = $this->now();
+        $expiresAt = $startedAt->modify(sprintf('+%d seconds', $this->enrollmentTtlSeconds));
+        $now = $this->format($startedAt);
 
-        $this->database->insert($this->table)->values([
-            'subject_uuid' => $subjectId->toString(),
-            'pending_key_id' => $encrypted['keyId'],
-            'pending_nonce' => $encrypted['nonce'],
-            'pending_ciphertext' => $encrypted['ciphertext'],
-            'pending_digits' => self::DEFAULT_DIGITS,
-            'pending_period' => self::DEFAULT_PERIOD,
-            'pending_digest' => self::DEFAULT_DIGEST,
-            'pending_created_at' => $now,
-            'created_at' => $now,
-        ])->onConflict(
-            OnConflict::target('subject_uuid')->doUpdate([
-                'pending_key_id',
-                'pending_nonce',
-                'pending_ciphertext',
-                'pending_digits',
-                'pending_period',
-                'pending_digest',
-                'pending_created_at',
-            ]),
-        )->run();
+        $this->database->transaction(function () use ($subjectId, $encrypted, $now, $expiresAt): void {
+            $this->database->insert($this->table)->values([
+                'subject_uuid' => $subjectId->toString(),
+                'pending_key_id' => $encrypted['keyId'],
+                'pending_nonce' => $encrypted['nonce'],
+                'pending_ciphertext' => $encrypted['ciphertext'],
+                'pending_digits' => self::DEFAULT_DIGITS,
+                'pending_period' => self::DEFAULT_PERIOD,
+                'pending_digest' => self::DEFAULT_DIGEST,
+                'pending_created_at' => $now,
+                'created_at' => $now,
+            ])->onConflict(
+                OnConflict::target('subject_uuid')->doUpdate([
+                    'pending_key_id',
+                    'pending_nonce',
+                    'pending_ciphertext',
+                    'pending_digits',
+                    'pending_period',
+                    'pending_digest',
+                    'pending_created_at',
+                ]),
+            )->run();
+
+            if ($expiresAt <= $this->now()) {
+                throw new \RuntimeException('TOTP enrollment expired before issuance completed.');
+            }
+        });
+
+        try {
+            if ($expiresAt <= $this->now()) {
+                throw new \RuntimeException('TOTP enrollment expired before issuance completed.');
+            }
+        } catch (\Throwable $exception) {
+            // Do not restore older pending state after commit, remove a newer
+            // pending secret, or disable an already active factor.
+            $this->clearPending($subjectId->toString(), $encrypted['ciphertext']);
+            throw $exception;
+        }
 
         return $enrollment;
     }
