@@ -41,3 +41,12 @@
 
 ### Verification
 - The release workflow checks Composer metadata, dependency advisories, PHPStan, and PHPUnit on PHP 8.4 and 8.5 before it publishes the stable GitHub tag.
+
+## Unreleased enrollment preparation contract
+
+- `TotpManagerInterface::beginEnrollment()` accepts an optional fourth
+  `?Closure $prepare` argument. Custom implementations must invoke it once with
+  the proposed `TotpEnrollment` before modifying persistent state. Existing
+  callers that omit the callback keep their original call syntax.
+- Failed response preparation preserves the previous pending enrollment and
+  active factor; complete output is staged before a successful replacement.

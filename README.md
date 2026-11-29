@@ -42,3 +42,11 @@ Auth session APIs. See [CHANGELOG.md](CHANGELOG.md) for migration details.
 Enrollment JSON uses the shared Auth HTTP JSON body and response header
 helpers. Serialization, stream and header failures do not report a successful
 enrollment response and are sanitized without retaining secret-bearing causes.
+
+Enrollment start stages response headers and the full JSON body before storing
+a replacement pending secret. A failure during preparation preserves the
+previous pending enrollment and does not change the active factor. Custom
+TotpManagerInterface implementations must honor the optional fourth
+preparation callback before persisting; see CHANGELOG.md. A response must only
+be delivered after persistence succeeds. Delivery failures after persistence
+cannot be rolled back by this contract.

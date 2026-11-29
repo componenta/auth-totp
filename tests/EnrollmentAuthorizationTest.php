@@ -51,7 +51,13 @@ final class EnrollmentAuthorizationTest extends TestCase
         [$gate, $request] = $this->context('allowed');
         $enrollment = new TotpEnrollment('synthetic-secret', 'otpauth://totp/Example?secret=synthetic');
         $totp = $this->createStub(TotpManagerInterface::class);
-        $totp->method('beginEnrollment')->willReturn($enrollment);
+        $totp->method('beginEnrollment')->willReturnCallback(
+            static function (UuidInterface $subject, string $label, string $issuer, ?\Closure $prepare) use ($enrollment): TotpEnrollment {
+                self::assertInstanceOf(\Closure::class, $prepare);
+                $prepare($enrollment);
+                return $enrollment;
+            },
+        );
         $sink = new class {
             public string $body = '';
             public int $calls = 0;
@@ -112,7 +118,7 @@ final class EnrollmentAuthorizationTest extends TestCase
                 self::assertSame('Could not write a complete authentication response.', $observed->getMessage());
             }
             self::assertNull($observed->getPrevious());
-            if ($mode === 'not-writable') {
+            if ($mode === 'not-writable' || $mode === 'header-failure') {
                 self::assertSame('', $sink->body);
             }
 
@@ -138,8 +144,19 @@ final class EnrollmentAuthorizationTest extends TestCase
         [$gate, $request, $responses, $identity] = $this->context($case);
         $totp = $this->createMock(TotpManagerInterface::class);
         $method = $start ? 'beginEnrollment' : 'confirmEnrollment';
-        $totp->expects($case === 'allowed' ? self::once() : self::never())->method($method)
-            ->willReturn($start ? new TotpEnrollment('synthetic-secret', 'otpauth://totp/test') : true);
+        $expectation = $totp->expects($case === 'allowed' ? self::once() : self::never())->method($method);
+        if ($start) {
+            $expectation->willReturnCallback(
+                static function (UuidInterface $subject, string $label, string $issuer, ?\Closure $prepare): TotpEnrollment {
+                    $enrollment = new TotpEnrollment('synthetic-secret', 'otpauth://totp/test');
+                    self::assertInstanceOf(\Closure::class, $prepare);
+                    $prepare($enrollment);
+                    return $enrollment;
+                },
+            );
+        } else {
+            $expectation->willReturn(true);
+        }
         $handler = $start ? new TotpEnrollmentStartHandler($totp, $responses, $gate, 'Example') : new TotpEnrollmentConfirmHandler($totp, $responses, $gate);
         $response = $handler->handle($request->withParsedBody(['label' => 'User', 'code' => '123456']));
         self::assertSame($status, $response->getStatusCode());
@@ -220,6 +237,68 @@ final class EnrollmentAuthorizationTest extends TestCase
             $totp->confirmEnrollment($identity->uuid, $code),
             'Rejecting a new label must preserve the previously issued enrollment.',
         );
+    }
+
+    /** @return iterable<string, array{string}> */
+    public static function failedEnrollmentResponses(): iterable
+    {
+        yield 'response factory' => ['factory'];
+        yield 'response headers' => ['headers'];
+        yield 'response body' => ['body'];
+    }
+
+    #[DataProvider('failedEnrollmentResponses')]
+    public function testFailedResponsePreservesPendingEnrollment(string $stage): void
+    {
+        if (!extension_loaded('pdo_sqlite')) {
+            self::markTestSkipped('pdo_sqlite is required.');
+        }
+        [$gate, $request, , $identity] = $this->context('allowed');
+        $clock = new FrozenClock('2030-01-01T00:00:00+00:00', 'UTC');
+        $totp = new DatabaseTotpManager(
+            SqliteDatabaseFixture::create(),
+            $clock,
+            new TotpKeyring('current', ['current' => str_repeat('k', 32)]),
+        );
+        $pending = $totp->beginEnrollment($identity->uuid, 'User', 'Example');
+        $responses = $this->createStub(ResponseFactoryInterface::class);
+        $failure = new \RuntimeException('Synthetic enrollment publication failed.');
+        if ($stage === 'factory') {
+            $responses->method('createResponse')->willThrowException($failure);
+        } elseif ($stage === 'headers') {
+            $response = $this->createStub(ResponseInterface::class);
+            $response->method('withHeader')->willThrowException($failure);
+            $responses->method('createResponse')->willReturn($response);
+        } else {
+            $stream = $this->createStub(StreamInterface::class);
+            $stream->method('isWritable')->willReturn(true);
+            $stream->method('write')->willReturn(0);
+            $responses->method('createResponse')->willReturn(new Response(200, [], $stream));
+        }
+        $handler = new TotpEnrollmentStartHandler($totp, $responses, $gate, 'Example');
+
+        try {
+            $handler->handle($request->withParsedBody(['label' => 'Replacement']));
+            self::fail('Failed enrollment response must not be returned.');
+        } catch (\RuntimeException $observed) {
+            if ($stage === 'factory') {
+                self::assertSame($failure, $observed);
+            } else {
+                self::assertSame(
+                    $stage === 'headers'
+                        ? 'Could not apply authentication response headers.'
+                        : 'Could not write a complete authentication response.',
+                    $observed->getMessage(),
+                );
+                self::assertNull($observed->getPrevious());
+            }
+        }
+
+        self::assertNull($totp->find($identity->uuid));
+        self::assertTrue($totp->confirmEnrollment(
+            $identity->uuid,
+            TOTP::createFromSecret($pending->secret, $clock)->now(),
+        ), 'An unsuccessful response must not replace the previously issued pending enrollment.');
     }
 
     private function context(string $case): array

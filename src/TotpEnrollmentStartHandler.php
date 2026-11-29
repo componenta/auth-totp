@@ -44,21 +44,25 @@ final readonly class TotpEnrollmentStartHandler implements RequestHandlerInterfa
             return $this->responses->createResponse(422);
         }
 
+        // Stage the response before replacing any previous pending enrollment.
+        $response = CredentialResponseHeaders::applyJson($this->responses->createResponse(200));
+
         try {
-            $enrollment = $this->totp->beginEnrollment(
+            $this->totp->beginEnrollment(
                 $identity->uuid,
                 $label,
                 $this->issuer,
+                static function (#[\SensitiveParameter] TotpEnrollment $enrollment) use ($response): void {
+                    JsonResponseBody::write($response, [
+                        'secret' => $enrollment->secret,
+                        'provisioning_uri' => $enrollment->provisioningUri,
+                    ]);
+                },
             );
         } catch (\InvalidArgumentException) {
             return $this->responses->createResponse(422);
         }
-        $response = $this->responses->createResponse(200);
-        JsonResponseBody::write($response, [
-            'secret' => $enrollment->secret,
-            'provisioning_uri' => $enrollment->provisioningUri,
-        ]);
 
-        return CredentialResponseHeaders::applyJson($response);
+        return $response;
     }
 }

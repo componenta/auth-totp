@@ -55,6 +55,7 @@ final readonly class DatabaseTotpManager implements TotpManagerInterface
         UuidInterface $subjectId,
         string $label,
         string $issuer,
+        #[\SensitiveParameter] ?\Closure $prepare = null,
     ): TotpEnrollment {
         self::assertLabel($label, 'TOTP label');
         self::assertLabel($issuer, 'TOTP issuer');
@@ -75,6 +76,13 @@ final readonly class DatabaseTotpManager implements TotpManagerInterface
             $secret,
             $subjectId->toString(),
         );
+        $enrollment = new TotpEnrollment(
+            secret: $secret,
+            provisioningUri: $provisioningUri,
+        );
+        if ($prepare !== null) {
+            $prepare($enrollment);
+        }
         $now = $this->format($this->now());
 
         $this->database->insert($this->table)->values([
@@ -99,10 +107,7 @@ final readonly class DatabaseTotpManager implements TotpManagerInterface
             ]),
         )->run();
 
-        return new TotpEnrollment(
-            secret: $secret,
-            provisioningUri: $provisioningUri,
-        );
+        return $enrollment;
     }
 
     #[\Override]
