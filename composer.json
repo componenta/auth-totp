@@ -19,7 +19,7 @@
         "spomky-labs/otphp": "^11.5"
     },
     "require-dev": {
-        "componenta/clock": "^1.2.0",
+        "componenta/clock": "^1.2.0 || ^2.0",
         "nyholm/psr7": "^1.8",
         "phpstan/phpstan": "^2.1",
         "phpunit/phpunit": "^12.0"
