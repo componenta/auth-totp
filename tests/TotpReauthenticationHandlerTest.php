@@ -1,0 +1,125 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Componenta\Auth\Totp\Tests;
+
+use Componenta\Auth\AuthenticationAdmission;
+use Componenta\Auth\AuthenticationEvidence;
+use Componenta\Auth\AuthenticationGuardInterface;
+use Componenta\Auth\Denied\UserDisabled;
+use Componenta\Auth\IdentityProviderInterface;
+use Componenta\Auth\Totp\TotpManagerInterface;
+use Componenta\Auth\Totp\TotpReauthenticationHandler;
+use Componenta\Auth\Session\AuthenticatedSessionIssuer;
+use Componenta\Auth\Session\AuthSession;
+use Componenta\Auth\Session\AuthSessionGrant;
+use Componenta\Auth\Session\AuthSessionManagerInterface;
+use Componenta\Auth\Session\AuthSessionPolicy;
+use Componenta\Auth\Session\AuthSessionPolicyProviderInterface;
+use Componenta\Auth\Session\Http\AuthSessionGrantPublisher;
+use Componenta\Auth\Session\Http\SessionCookieTransport;
+use Componenta\Auth\Session\RotationReason;
+use Componenta\Auth\Session\SessionCredential;
+use Componenta\Identity\IdentityInterface;
+use Componenta\Identity\Uuid;
+use Componenta\Identity\UuidInterface;
+use DateTimeImmutable;
+use Nyholm\Psr7\Factory\Psr17Factory;
+use Nyholm\Psr7\ServerRequest;
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\TestCase;
+
+final class TotpReauthenticationHandlerTest extends TestCase
+{
+    /** @return iterable<string, array{bool, bool, bool, int}> */
+    public static function outcomes(): iterable
+    {
+        yield 'different session owner' => [false, false, false, 401];
+        yield 'invalid proof' => [true, false, false, 401];
+        yield 'final admission denied' => [true, true, false, 401];
+        yield 'fresh proof admitted' => [true, true, true, 204];
+    }
+
+    #[DataProvider('outcomes')]
+    public function testRequiresMatchingSubjectVerifiedProofAndAdmission(
+        bool $sameOwner,
+        bool $verified,
+        bool $admitted,
+        int $status,
+    ): void {
+        $subject = Uuid::fromString('018f6d5d-3f7a-7a9b-8c2f-123456789abc');
+        $session = self::session($subject);
+        $identity = new readonly class($sameOwner ? $subject : Uuid::fromString('018f6d5d-3f7a-7a9b-8c2f-123456789abd')) implements IdentityInterface {
+            public function __construct(public UuidInterface $uuid) {}
+        };
+
+        $submitted = '123456';
+        $factor = $this->createMock(TotpManagerInterface::class);
+        $factor->expects(self::exactly((int) $sameOwner))->method('verify')
+            ->with(self::identicalTo($subject), $submitted)
+            ->willReturn($verified);
+        $identities = $this->createMock(IdentityProviderInterface::class);
+        $identities->expects(self::exactly((int) $verified))->method('findByUuid')
+            ->with(self::identicalTo($subject))->willReturn($identity);
+        $guard = $this->createMock(AuthenticationGuardInterface::class);
+        $proof = static fn (AuthenticationEvidence $evidence): bool =>
+            $evidence->methods === ['totp'] && $evidence->capabilities === ['possession'];
+        $guard->expects(self::exactly((int) $verified))->method('check')
+            ->with(self::identicalTo($identity), self::callback($proof))
+            ->willReturn($admitted ? null : new UserDisabled($subject));
+
+        $sessions = $this->createMock(AuthSessionManagerInterface::class);
+        $policy = new AuthSessionPolicy(1800, 28800);
+        $policies = $this->createStub(AuthSessionPolicyProviderInterface::class);
+        $policies->method('for')->willReturn($policy);
+        $credential = SessionCredential::fromBytes(str_repeat('g', 32));
+        $newProof = new AuthenticationEvidence(['totp'], ['possession']);
+        $grant = new AuthSessionGrant(self::session($subject, $newProof), $credential);
+        $sessions->expects(self::exactly((int) $admitted))->method('rotate')
+            ->with(self::identicalTo($session), self::callback($proof), RotationReason::Reauthentication, $policy)
+            ->willReturn($grant);
+        $sessions->method('isGrantCurrent')->willReturn(true);
+
+        $handler = new TotpReauthenticationHandler(
+            $factor,
+            new AuthenticatedSessionIssuer($sessions, $policies, new AuthenticationAdmission($identities, $guard)),
+            new AuthSessionGrantPublisher($sessions, new SessionCookieTransport()),
+            new Psr17Factory(),
+        );
+        $request = (new ServerRequest('POST', 'https://example.test/reauthenticate'))
+            ->withAttribute(IdentityInterface::class, $identity)
+            ->withAttribute(AuthSession::class, $session)
+            ->withParsedBody(['code' => $submitted]);
+
+        $response = $handler->handle($request);
+
+        self::assertSame($status, $response->getStatusCode());
+        self::assertSame('no-store', $response->getHeaderLine('Cache-Control'));
+        if ($admitted) {
+            self::assertStringContainsString('__Host-auth_session=' . $credential->toString(), $response->getHeaderLine('Set-Cookie'));
+        } else {
+            self::assertFalse($response->hasHeader('Set-Cookie'));
+        }
+    }
+
+    private static function session(UuidInterface $subject, ?AuthenticationEvidence $newProof = null): AuthSession
+    {
+        $now = new DateTimeImmutable('2030-01-01T00:00:00Z');
+
+        $initial = new AuthenticationEvidence(['password']);
+
+        return new AuthSession(
+            Uuid::fromString('018f6d5d-3f7a-7a9b-8c2f-123456789abe'),
+            $subject,
+            $newProof === null ? $initial : $initial->merge($newProof),
+            $newProof === null ? 1 : 2,
+            $now,
+            $newProof === null ? null : $now,
+            $now,
+            $now->modify('+30 minutes'),
+            $now->modify('+8 hours'),
+            reauthenticationEvidence: $newProof,
+        );
+    }
+}
