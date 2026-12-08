@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased (3.0.0)
+## v3.0.0 (2026-12-08)
 
 ### Fixed
 
@@ -12,20 +12,26 @@
 - Validate persisted active and pending parameters through `TotpCredential`
   before accepting a proof. Invalid metadata cannot activate a factor or
   advance its replay counter; valid model-supported parameters are retained.
-- Keep public signatures and the database schema unchanged.
 
 ### Dependency compatibility
 
 - Require Componenta Auth 4, Auth Session 2 and Auth Session HTTP 3, including
   the CSRF 4 browser transport. Upgrade the authentication packages together;
   the previous Auth 3 and Session HTTP 2 dependency families are incompatible.
-- Require `componenta/identity ^1.1.1` and test with `componenta/clock ^1.2.0`.
+- Require `componenta/identity ^1.1.1`. The test matrix covers Clock 1.2 and 2.
 
 ### Migration
 
 - Enrollment start and confirmation require an explicit
   `FactorManagementGuard` with an authoritative session registry, account
   admission, session-bound CSRF and a bounded assurance policy.
+
+- `TotpManagerInterface::beginEnrollment()` accepts an optional fourth
+  `?Closure $prepare` argument. Custom implementations must invoke it once with
+  the proposed `TotpEnrollment` before modifying persistent state. Existing
+  callers that omit the callback keep their original call syntax.
+- Failed response preparation preserves the previous pending enrollment and
+  active factor; complete output is staged before a successful replacement.
 
 ## v2.0.0 (2026-10-10)
 
@@ -41,12 +47,3 @@
 
 ### Verification
 - The release workflow checks Composer metadata, dependency advisories, PHPStan, and PHPUnit on PHP 8.4 and 8.5 before it publishes the stable GitHub tag.
-
-## Unreleased enrollment preparation contract
-
-- `TotpManagerInterface::beginEnrollment()` accepts an optional fourth
-  `?Closure $prepare` argument. Custom implementations must invoke it once with
-  the proposed `TotpEnrollment` before modifying persistent state. Existing
-  callers that omit the callback keep their original call syntax.
-- Failed response preparation preserves the previous pending enrollment and
-  active factor; complete output is staged before a successful replacement.

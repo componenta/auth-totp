@@ -1,7 +1,7 @@
 name: CI
 on:
   push:
-    branches: [main]
+    branches: [main, release/stable-auth-3-2026-12-08]
   pull_request:
   workflow_dispatch:
 permissions:
@@ -13,6 +13,7 @@ jobs:
       fail-fast: false
       matrix:
         php: ['8.4', '8.5']
+        dependencies: [lowest, highest]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240 # 2.37.2
@@ -22,7 +23,29 @@ jobs:
           extensions: pdo_sqlite,sodium
           tools: composer:v2
       - run: composer validate --strict
-      - run: composer update --no-interaction --no-progress --prefer-dist
+      - if: matrix.dependencies == 'highest'
+        run: composer update --no-interaction --no-progress --prefer-dist
+      - if: matrix.dependencies == 'lowest'
+        run: composer update --no-interaction --no-progress --prefer-dist --prefer-lowest --prefer-stable
+      - name: Verify the stable dependency lock
+        shell: bash
+        run: |
+          php -r '
+              $lock = json_decode(file_get_contents("composer.lock"), true, flags: JSON_THROW_ON_ERROR);
+              if (($lock["minimum-stability"] ?? null) !== "stable" || !empty($lock["stability-flags"]) || !empty($lock["aliases"])) {
+                  throw new RuntimeException("Expected a stable, unaliased dependency lock.");
+              }
+              foreach (array_merge($lock["packages"], $lock["packages-dev"]) as $package) {
+                  if (str_starts_with($package["name"], "componenta/")) {
+                      $dist = $package["dist"] ?? [];
+                      if (($dist["type"] ?? null) !== "zip" || !str_starts_with($dist["url"] ?? "", "https://api.github.com/repos/componenta/")
+                          || preg_match("/^v?[0-9]+(?:[.][0-9]+){1,3}$/D", $package["version"]) !== 1) {
+                          throw new RuntimeException("Expected a stable GitHub ZIP for " . $package["name"]);
+                      }
+                      echo $package["name"], " ", $package["version"], " ", $dist["reference"], PHP_EOL;
+                  }
+              }
+          '
       - if: matrix.php == '8.4'
         run: composer audit --no-interaction
       - run: composer phpstan

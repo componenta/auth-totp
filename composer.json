@@ -1,6 +1,6 @@
 {
     "name": "componenta/auth-totp",
-    "description": "Encrypted TOTP enrollment and reauthentication for Componenta Auth 3",
+    "description": "Encrypted TOTP enrollment and reauthentication for Componenta Auth 4",
     "type": "library",
     "license": "MIT",
     "require": {
@@ -34,29 +34,11 @@
             "Componenta\\Auth\\Totp\\Tests\\": "tests/"
         }
     },
-    "repositories": [
-        {
-            "type": "vcs",
-            "url": "https://github.com/componenta/auth.git"
-        },
-        {
-            "type": "vcs",
-            "url": "https://github.com/componenta/auth-http.git"
-        },
-        {
-            "type": "vcs",
-            "url": "https://github.com/componenta/auth-session.git"
-        },
-        {
-            "type": "vcs",
-            "url": "https://github.com/componenta/auth-session-http.git"
-        }
-    ],
     "minimum-stability": "stable",
     "prefer-stable": true,
     "extra": {
         "branch-alias": {
-            "dev-main": "2.0.x-dev",
+            "dev-main": "3.0.x-dev",
             "dev-fix/auth-dependency-audit-2026-11-27": "3.0.x-dev",
             "dev-refactor/shared-auth-http-2026-11-29": "3.0.x-dev"
         }
