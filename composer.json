@@ -38,9 +38,7 @@
     "prefer-stable": true,
     "extra": {
         "branch-alias": {
-            "dev-main": "3.0.x-dev",
-            "dev-fix/auth-dependency-audit-2026-11-27": "3.0.x-dev",
-            "dev-refactor/shared-auth-http-2026-11-29": "3.0.x-dev"
+            "dev-main": "3.0.x-dev"
         }
     },
     "config": {
