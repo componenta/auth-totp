@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Componenta\Auth\Totp;
 
+use Componenta\Clock\UtcDateTimeCodec;
 use Componenta\Identity\UuidInterface;
 use Cycle\Database\DatabaseInterface;
 use Cycle\Database\Query\OnConflict;
@@ -18,7 +19,6 @@ final readonly class DatabaseTotpManager implements TotpManagerInterface
     private const int DEFAULT_PERIOD = 30;
     private const string DEFAULT_DIGEST = 'sha1';
     private const int SECRET_BYTES = 32;
-    private const string DATE_FORMAT = 'Y-m-d H:i:s.u';
 
     public function __construct(
         private DatabaseInterface $database,
@@ -85,7 +85,7 @@ final readonly class DatabaseTotpManager implements TotpManagerInterface
         }
         $startedAt = $this->now();
         $expiresAt = $startedAt->modify(sprintf('+%d seconds', $this->enrollmentTtlSeconds));
-        $now = $this->format($startedAt);
+        $now = UtcDateTimeCodec::format($startedAt);
 
         $this->database->transaction(function () use ($subjectId, $encrypted, $now, $expiresAt): void {
             $this->database->insert($this->table)->values([
@@ -203,7 +203,7 @@ final readonly class DatabaseTotpManager implements TotpManagerInterface
                 return false;
             }
 
-            $formattedNow = $this->format($now);
+            $formattedNow = UtcDateTimeCodec::format($now);
             $affected = $this->database->update($this->table)
                 ->where('subject_uuid', $subject)
                 ->where('pending_ciphertext', $pendingCiphertext)
@@ -488,31 +488,10 @@ final readonly class DatabaseTotpManager implements TotpManagerInterface
         return $this->clock->now()->setTimezone(new DateTimeZone('UTC'));
     }
 
-    private function format(DateTimeImmutable $date): string
-    {
-        return $date->setTimezone(new DateTimeZone('UTC'))
-            ->format(self::DATE_FORMAT);
-    }
-
     private function date(string $value): DateTimeImmutable
     {
-        $timezone = new DateTimeZone('UTC');
-
-        foreach (['!Y-m-d H:i:s.u', '!Y-m-d H:i:s'] as $format) {
-            $date = DateTimeImmutable::createFromFormat(
-                $format,
-                $value,
-                $timezone,
-            );
-
-            if ($date instanceof DateTimeImmutable && DateTimeImmutable::getLastErrors() === false) {
-                return $date;
-            }
-        }
-
-        throw new \UnexpectedValueException(
-            'Persisted TOTP timestamp is invalid.',
-        );
+        return UtcDateTimeCodec::parse($value)
+            ?? throw new \UnexpectedValueException('Persisted TOTP timestamp is invalid.');
     }
 
     private static function validCodeShape(string $code): bool

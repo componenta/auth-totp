@@ -8,6 +8,7 @@
         "componenta/auth-http": "^2.0.0",
         "componenta/auth-session": "^2.0.0",
         "componenta/auth-session-http": "^4.0",
+        "componenta/clock": "^2.1",
         "componenta/identity": "^1.1.1",
         "cycle/database": "^2.24.0",
         "ext-sodium": "*",
@@ -19,7 +20,6 @@
         "spomky-labs/otphp": "^11.5.1"
     },
     "require-dev": {
-        "componenta/clock": "^1.2.0 || ^2.0",
         "nyholm/psr7": "^1.8.2",
         "phpstan/phpstan": "^2.1",
         "phpunit/phpunit": "^12.0"
