@@ -14,6 +14,19 @@ use PHPUnit\Framework\TestCase;
 
 final class DatabaseTotpManagerTest extends TestCase
 {
+    public function testTableNameIsCheckedBeforeTheVerificationWindow(): void
+    {
+        self::requireSqlite();
+        $database = SqliteDatabaseFixture::create();
+        $clock = new FrozenClock('2030-01-01T00:00:00Z', 'UTC');
+        $keys = new TotpKeyring('k1', ['k1' => str_repeat('k', 32)]);
+
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('TOTP table name is invalid.');
+
+        new DatabaseTotpManager($database, $clock, $keys, table: '2factors', window: -1);
+    }
+
     public function testEnrollmentStoresOnlyEncryptedSecretAndRequiresConfirmation(): void
     {
         self::requireSqlite();

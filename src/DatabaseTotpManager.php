@@ -6,6 +6,8 @@ namespace Componenta\Auth\Totp;
 
 use Componenta\Clock\UtcDateTimeCodec;
 use Componenta\Database\Row;
+use Componenta\Database\TableName;
+use Componenta\Database\WriterSelect;
 use Componenta\Identity\UuidInterface;
 use Cycle\Database\DatabaseInterface;
 use Cycle\Database\Query\OnConflict;
@@ -29,7 +31,7 @@ final readonly class DatabaseTotpManager implements TotpManagerInterface
         private int $window = 1,
         private int $enrollmentTtlSeconds = 600,
     ) {
-        if (preg_match('/\A[A-Za-z_][A-Za-z0-9_]*\z/D', $this->table) !== 1) {
+        if (!TableName::isSimple($this->table)) {
             throw new \InvalidArgumentException(
                 'TOTP table name is invalid.',
             );
@@ -445,10 +447,7 @@ final readonly class DatabaseTotpManager implements TotpManagerInterface
     /** @return array<array-key, mixed>|null */
     private function row(UuidInterface $subjectId): ?array
     {
-        $row = $this->database->select()->withDriver(
-            $this->database->getDriver(DatabaseInterface::WRITE),
-            $this->database->getPrefix(),
-        )
+        $row = WriterSelect::create($this->database)
             ->from($this->table)
             ->where('subject_uuid', $subjectId->toString())
             ->run()
