@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Componenta\Auth\Totp;
 
 use Componenta\Clock\UtcDateTimeCodec;
+use Componenta\Database\Row;
 use Componenta\Identity\UuidInterface;
 use Cycle\Database\DatabaseInterface;
 use Cycle\Database\Query\OnConflict;
@@ -519,29 +520,13 @@ final readonly class DatabaseTotpManager implements TotpManagerInterface
     /** @param array<array-key, mixed> $row */
     private static function stringValue(array $row, string $key): string
     {
-        $value = $row[$key] ?? null;
-
-        if (!is_string($value) && !is_int($value)) {
-            throw new \UnexpectedValueException(
-                sprintf('Database column "%s" is invalid.', $key),
-            );
-        }
-
-        return (string) $value;
+        return Row::stringValue($row, $key, 'Database column "%s" is invalid.');
     }
 
     /** @param array<array-key, mixed> $row */
     private static function intValue(array $row, string $key): int
     {
-        $value = $row[$key] ?? null;
-
-        if (!is_int($value) && !(is_string($value) && ctype_digit($value))) {
-            throw new \UnexpectedValueException(
-                sprintf('Database column "%s" must be an integer.', $key),
-            );
-        }
-
-        return (int) $value;
+        return Row::intValue($row, $key, 'Database column "%s" must be an integer.');
     }
 
     /** @param array<array-key, mixed> $row */
