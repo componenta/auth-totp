@@ -5,9 +5,9 @@ declare(strict_types=1);
 namespace Componenta\Auth\Totp;
 
 use Componenta\Clock\UtcDateTimeCodec;
-use Componenta\Database\Row;
-use Componenta\Database\TableName;
-use Componenta\Database\WriterSelect;
+use Componenta\Cycle\Database\Row;
+use Componenta\Cycle\Database\TableName;
+use Componenta\Cycle\Database\WriterSelect;
 use Componenta\Identity\UuidInterface;
 use Cycle\Database\DatabaseInterface;
 use Cycle\Database\Query\OnConflict;
