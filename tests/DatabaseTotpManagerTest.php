@@ -6,6 +6,7 @@ namespace Componenta\Auth\Totp\Tests;
 
 use Componenta\Auth\Totp\DatabaseTotpManager;
 use Componenta\Auth\Totp\Tests\Support\SqliteDatabaseFixture;
+use Componenta\Auth\Totp\TotpEnrollment;
 use Componenta\Auth\Totp\TotpKeyring;
 use Componenta\Clock\FrozenClock;
 use Componenta\Identity\Uuid;
@@ -53,10 +54,7 @@ final class DatabaseTotpManagerTest extends TestCase
         self::assertStringNotContainsString($enrollment->secret, $serialized);
         self::assertNull($manager->find($subject));
 
-        $otp = TOTP::createFromSecret($enrollment->secret, $clock)
-            ->withDigits(6)
-            ->withPeriod(30)
-            ->withDigest('sha1');
+        $otp = self::totp($enrollment, $clock);
 
         self::assertTrue(
             $manager->confirmEnrollment($subject, $otp->now()),
@@ -78,13 +76,7 @@ final class DatabaseTotpManagerTest extends TestCase
             'user@example.com',
             'Componenta',
         );
-        $activeOtp = TOTP::createFromSecret(
-            $activeEnrollment->secret,
-            $clock,
-        )
-            ->withDigits(6)
-            ->withPeriod(30)
-            ->withDigest('sha1');
+        $activeOtp = self::totp($activeEnrollment, $clock);
 
         self::assertTrue(
             $manager->confirmEnrollment($subject, $activeOtp->now()),
@@ -96,10 +88,7 @@ final class DatabaseTotpManagerTest extends TestCase
             'user@example.com',
             'Componenta',
         );
-        $pendingOtp = TOTP::createFromSecret($pending->secret, $clock)
-            ->withDigits(6)
-            ->withPeriod(30)
-            ->withDigest('sha1');
+        $pendingOtp = self::totp($pending, $clock);
 
         $clock->advance('+11 minutes');
 
@@ -118,6 +107,31 @@ final class DatabaseTotpManagerTest extends TestCase
         self::assertNull($row['pending_ciphertext'] ?? null);
     }
 
+    public function testActiveFactorDatesFollowTheConfirmedEnrollment(): void
+    {
+        self::requireSqlite();
+        $clock = new FrozenClock('2030-01-01T00:00:00Z', 'UTC');
+        $manager = self::manager(SqliteDatabaseFixture::create(), $clock);
+        $subject = Uuid::fromString('018f6d5d-3f7a-7a9b-8c2f-123456789abc');
+        $original = $manager->beginEnrollment($subject, 'user', 'Example');
+        self::assertTrue($manager->confirmEnrollment($subject, self::totp($original, $clock)->now()));
+        $initial = $manager->find($subject);
+        self::assertNotNull($initial);
+
+        $clock->advance('+1 day');
+        $createdAt = $clock->now();
+        $replacement = $manager->beginEnrollment($subject, 'user', 'Example');
+        self::assertEquals($initial, $manager->find($subject));
+        $clock->advance('+1 minute');
+        $code = self::totp($replacement, $clock)->now();
+        self::assertTrue($manager->confirmEnrollment($subject, $code));
+
+        $current = $manager->find($subject);
+        self::assertNotNull($current);
+        self::assertEquals($createdAt, $current->createdAt);
+        self::assertEquals($clock->now(), $current->enabledAt);
+    }
+
     public function testAcceptedTimeStepCannotBeReplayed(): void
     {
         self::requireSqlite();
@@ -132,10 +146,7 @@ final class DatabaseTotpManagerTest extends TestCase
             'user@example.com',
             'Componenta',
         );
-        $otp = TOTP::createFromSecret($enrollment->secret, $clock)
-            ->withDigits(6)
-            ->withPeriod(30)
-            ->withDigest('sha1');
+        $otp = self::totp($enrollment, $clock);
 
         self::assertTrue(
             $manager->confirmEnrollment($subject, $otp->now()),
@@ -146,6 +157,18 @@ final class DatabaseTotpManagerTest extends TestCase
 
         self::assertTrue($manager->verify($subject, $code));
         self::assertFalse($manager->verify($subject, $code));
+    }
+
+    private static function totp(TotpEnrollment $enrollment, FrozenClock $clock): TOTP
+    {
+        if ($enrollment->secret === '') {
+            self::fail('An enrollment must include a usable TOTP secret.');
+        }
+
+        return TOTP::createFromSecret($enrollment->secret, $clock)
+            ->withDigits(6)
+            ->withPeriod(30)
+            ->withDigest('sha1');
     }
 
     private static function manager(

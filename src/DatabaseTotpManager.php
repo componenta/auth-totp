@@ -223,6 +223,7 @@ final readonly class DatabaseTotpManager implements TotpManagerInterface
                     'active_digits' => $digits,
                     'active_period' => $period,
                     'active_digest' => $digest,
+                    'created_at' => UtcDateTimeCodec::format($credential->createdAt),
                     'enabled_at' => $formattedNow,
                     'last_used_step' => $step,
                     'pending_key_id' => null,

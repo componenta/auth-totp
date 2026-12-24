@@ -22,6 +22,10 @@ configured time window after its claim commits; an expired proof returns `false`
 and the claimed step remains consumed. Clock failures propagate; they roll back
 an uncommitted activation but cannot undo a committed verification claim.
 
+The active credential returned by `find()` carries the creation and confirmation
+times of its own enrollment. Starting a replacement leaves the active dates
+unchanged. Confirming it switches both dates together with the secret.
+
 Pending and active credentials use the same persisted-parameter validation as
 `TotpCredential`: 6–8 digits, a 15–120 second period, and SHA-1, SHA-256 or SHA-512
 (case-insensitive). Invalid stored parameters raise `InvalidArgumentException`
@@ -31,9 +35,9 @@ existing factor; rejected verification leaves the replay counter unchanged.
 ## Requirements
 
 PHP 8.4 or newer and the coordinated Componenta Auth 4 dependencies:
-`componenta/auth ^4.0.0`, `componenta/auth-session ^2.0.0` and
-`componenta/auth-session-http ^3.0.0`. The browser transport uses
-`componenta/http-csrf-middleware ^4.0.0`. Unsafe CSRF-protected requests require
+`componenta/auth ^5.0`, `componenta/auth-session ^2.1` and
+`componenta/auth-session-http ^4.0`. The browser transport uses
+`componenta/http-csrf-middleware ^4.0.2`. Unsafe CSRF-protected requests require
 valid Origin/Referer evidence and an admitted CSRF token.
 
 Upgrade these packages together. Session issuance uses the shared Componenta
