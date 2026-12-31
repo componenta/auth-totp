@@ -34,7 +34,7 @@ existing factor; rejected verification leaves the replay counter unchanged.
 
 ## Requirements
 
-PHP 8.4 or newer and the coordinated Componenta Auth 4 dependencies:
+PHP 8.4 or newer, `cycle/database ^2.24.2`, and the coordinated Componenta Auth 4 dependencies:
 `componenta/auth ^5.0`, `componenta/auth-session ^2.1` and
 `componenta/auth-session-http ^4.0`. The browser transport uses
 `componenta/http-csrf-middleware ^4.0.2`. Unsafe CSRF-protected requests require

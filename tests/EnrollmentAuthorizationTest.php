@@ -174,6 +174,54 @@ final class EnrollmentAuthorizationTest extends TestCase
         }
     }
 
+    public static function invalidRequestBodies(): iterable
+    {
+        yield 'no parsed body' => [null];
+        yield 'object instead of form fields' => [(object) ['label' => 'User', 'code' => '012345']];
+        yield 'missing fields' => [[]];
+        yield 'non-string fields' => [['label' => ['User'], 'code' => 12345]];
+    }
+
+    #[DataProvider('invalidRequestBodies')]
+    public function testMalformedEnrollmentRequestNeverInvokesTheManager(array|object|null $body): void
+    {
+        [$gate, $request, $responses] = $this->context('allowed');
+        $totp = $this->createMock(TotpManagerInterface::class);
+        $totp->expects(self::never())->method('beginEnrollment');
+        $totp->expects(self::never())->method('confirmEnrollment');
+        $request = $request->withParsedBody($body);
+
+        $started = (new TotpEnrollmentStartHandler($totp, $responses, $gate, 'Example'))->handle($request);
+        $confirmed = (new TotpEnrollmentConfirmHandler($totp, $responses, $gate))->handle($request);
+
+        self::assertSame(422, $started->getStatusCode());
+        self::assertSame(400, $confirmed->getStatusCode());
+        self::assertSame('no-store', $confirmed->getHeaderLine('Cache-Control'));
+    }
+
+    public function testWrongEnrollmentCodeKeepsTheResponseUncacheable(): void
+    {
+        [$gate, $request, $responses, $identity] = $this->context('allowed');
+        $totp = $this->createMock(TotpManagerInterface::class);
+        $totp->expects(self::once())->method('confirmEnrollment')->with($identity->uuid, '012345')->willReturn(false);
+        $handler = new TotpEnrollmentConfirmHandler($totp, $responses, $gate);
+
+        $response = $handler->handle($request->withParsedBody(['code' => '012345']));
+
+        self::assertSame(400, $response->getStatusCode());
+        self::assertSame('no-store', $response->getHeaderLine('Cache-Control'));
+        self::assertFalse($response->hasHeader('Set-Cookie'));
+    }
+
+    public function testEnrollmentDoesNotExposeProvisioningDataThroughSerialization(): void
+    {
+        $enrollment = new TotpEnrollment('synthetic-secret', 'otpauth://totp/Example?secret=synthetic-secret');
+        $redacted = ['secret' => '[REDACTED]', 'provisioningUri' => '[REDACTED]'];
+
+        self::assertSame($redacted, $enrollment->__debugInfo());
+        self::assertSame($redacted, json_decode(json_encode($enrollment, JSON_THROW_ON_ERROR), true, flags: JSON_THROW_ON_ERROR));
+    }
+
     public function testEnrollmentValidationFailureReturnsAnUnprocessableResponse(): void
     {
         [$gate, $request, $responses] = $this->context('allowed');

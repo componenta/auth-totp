@@ -125,6 +125,43 @@ final class TotpReauthenticationHandlerTest extends TestCase
         }
     }
 
+    public function testMissingOrNonStringCodeLeavesTheCurrentSessionAlone(): void
+    {
+        $subject = Uuid::fromString('018f6d5d-3f7a-7a9b-8c2f-123456789abc');
+        $identity = new readonly class($subject) implements IdentityInterface {
+            public function __construct(public UuidInterface $uuid) {}
+        };
+        $factor = $this->createMock(TotpManagerInterface::class);
+        $factor->expects(self::never())->method('verify');
+        $sessions = $this->createMock(AuthSessionManagerInterface::class);
+        $sessions->expects(self::never())->method('rotate');
+        $issuer = new AuthenticatedSessionIssuer(
+            $sessions,
+            $this->createStub(AuthSessionPolicyProviderInterface::class),
+            new AuthenticationAdmission(
+                $this->createStub(IdentityProviderInterface::class),
+                $this->createStub(AuthenticationGuardInterface::class),
+            ),
+        );
+        $handler = new TotpReauthenticationHandler(
+            $factor,
+            $issuer,
+            new AuthSessionGrantPublisher($sessions, new SessionCookieTransport()),
+            new Psr17Factory(),
+        );
+        $request = (new ServerRequest('POST', 'https://example.test/reauthenticate'))
+            ->withAttribute(IdentityInterface::class, $identity)
+            ->withAttribute(AuthSession::class, self::session($subject));
+
+        foreach ([[], ['code' => 123456]] as $body) {
+            $response = $handler->handle($request->withParsedBody($body));
+
+            self::assertSame(401, $response->getStatusCode());
+            self::assertSame('no-store', $response->getHeaderLine('Cache-Control'));
+            self::assertFalse($response->hasHeader('Set-Cookie'));
+        }
+    }
+
     private static function session(UuidInterface $subject, ?AuthenticationEvidence $newProof = null): AuthSession
     {
         $now = new DateTimeImmutable('2030-01-01T00:00:00Z');

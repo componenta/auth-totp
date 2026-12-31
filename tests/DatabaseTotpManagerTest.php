@@ -10,7 +10,9 @@ use Componenta\Auth\Totp\TotpEnrollment;
 use Componenta\Auth\Totp\TotpKeyring;
 use Componenta\Clock\FrozenClock;
 use Componenta\Identity\Uuid;
+use Cycle\Database\DatabaseInterface;
 use OTPHP\TOTP;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 final class DatabaseTotpManagerTest extends TestCase
@@ -26,6 +28,43 @@ final class DatabaseTotpManagerTest extends TestCase
         $this->expectExceptionMessage('TOTP table name is invalid.');
 
         new DatabaseTotpManager($database, $clock, $keys, table: '2factors', window: -1);
+    }
+
+    public static function invalidConfiguration(): iterable
+    {
+        yield 'negative window' => [-1, 600, 'TOTP verification window must be between 0 and 2 steps.'];
+        yield 'oversized window' => [3, 600, 'TOTP verification window must be between 0 and 2 steps.'];
+        yield 'short enrollment lifetime' => [1, 59, 'TOTP enrollment TTL must be between 60 and 3600 seconds.'];
+        yield 'long enrollment lifetime' => [1, 3601, 'TOTP enrollment TTL must be between 60 and 3600 seconds.'];
+    }
+
+    #[DataProvider('invalidConfiguration')]
+    public function testRejectsOutOfRangeConfiguration(int $window, int $ttl, string $message): void
+    {
+        $database = $this->createStub(DatabaseInterface::class);
+        $clock = new FrozenClock('2030-01-01T00:00:00Z', 'UTC');
+        $keys = new TotpKeyring('k1', ['k1' => str_repeat('k', 32)]);
+
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage($message);
+        new DatabaseTotpManager($database, $clock, $keys, window: $window, enrollmentTtlSeconds: $ttl);
+    }
+
+    public function testUnknownAndPendingFactorsCannotBeVerified(): void
+    {
+        self::requireSqlite();
+        $database = SqliteDatabaseFixture::create();
+        $clock = new FrozenClock('2030-01-01T00:00:00Z', 'UTC');
+        $manager = self::manager($database, $clock);
+        $subject = Uuid::fromString('018f6d5d-3f7a-7a9b-8c2f-123456789abc');
+        $other = Uuid::fromString('018f6d5d-3f7a-7a9b-8c2f-123456789abd');
+        $enrollment = $manager->beginEnrollment($subject, 'User', 'Componenta');
+        $code = self::totp($enrollment, $clock)->now();
+
+        self::assertFalse($manager->confirmEnrollment($other, $code));
+        self::assertFalse($manager->verify($other, $code));
+        self::assertFalse($manager->verify($subject, $code));
+        self::assertTrue($manager->confirmEnrollment($subject, $code));
     }
 
     public function testEnrollmentStoresOnlyEncryptedSecretAndRequiresConfirmation(): void
