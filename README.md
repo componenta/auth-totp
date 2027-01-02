@@ -1,5 +1,12 @@
 # Componenta Auth TOTP
 
+## Cancel a pending enrollment
+
+Inject `PendingEnrollmentCancellationInterface` using the same `DatabaseTotpManager` and writer as the account transaction.
+Call `cancelPendingEnrollment($subjectId)` under the account lock during recovery.
+Repeated calls are safe. The active factor and last consumed step survive.
+Use `disable()` to remove both active and pending credentials.
+
 ## Strict timing and required factors
 
 Choose `window: 0, strictTiming: true` together. Only the current step is accepted. Inventory persisted active and pending periods before deployment and securely re-enroll devices above 30 seconds. Ensure synchronized clocks. The default still accepts a one-step window. Confirmation consumes its step.

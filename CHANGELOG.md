@@ -1,5 +1,9 @@
 # Changelog
 
+## v3.3.0
+
+- Add optional `PendingEnrollmentCancellationInterface` to cancel pending enrollment on the caller's writer without removing the current factor or its replay counter.
+
 ## v3.0.0 (2026-12-08)
 
 ### Fixed
