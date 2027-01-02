@@ -6,6 +6,7 @@ namespace Componenta\Auth\Totp;
 
 use Closure;
 use Componenta\Auth\AuthenticationEvidence;
+use Componenta\Auth\Http\DeniedResponseFactoryInterface;
 use Componenta\Auth\Session\AuthenticatedSessionIssuer;
 use Componenta\Auth\Session\Http\AuthSessionGrantPublisher;
 use Componenta\Auth\Session\Http\SessionReauthentication;
@@ -25,8 +26,9 @@ final readonly class TotpReauthenticationHandler implements
         AuthenticatedSessionIssuer $sessionIssuer,
         AuthSessionGrantPublisher $publisher,
         ResponseFactoryInterface $responses,
+        ?DeniedResponseFactoryInterface $deniedResponses = null,
     ) {
-        $this->reauthentication = new SessionReauthentication($sessionIssuer, $publisher, $responses);
+        $this->reauthentication = new SessionReauthentication($sessionIssuer, $publisher, $responses, $deniedResponses);
     }
 
     #[\Override]

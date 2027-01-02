@@ -33,6 +33,55 @@ use Psr\Http\Message\ResponseFactoryInterface;
 
 final class TotpReauthenticationHandlerTest extends TestCase
 {
+    public function testProtectedProfileSeparatesMissingSessionsFromInvalidProofs(): void
+    {
+        $subject = Uuid::fromString('018f6d5d-3f7a-7a9b-8c2f-123456789abc');
+        $identity = new readonly class($subject) implements IdentityInterface {
+            public function __construct(public UuidInterface $uuid) {}
+        };
+        $session = self::session($subject);
+        $registry = $this->createStub(\Componenta\Auth\Session\AuthSessionRegistryInterface::class);
+        $registry->method('find')->willReturn($session);
+        $sessions = $this->createMock(AuthSessionManagerInterface::class);
+        $sessions->expects(self::never())->method('rotate');
+        $responses = new Psr17Factory();
+        $handler = new TotpReauthenticationHandler(
+            $this->createStub(TotpManagerInterface::class),
+            new AuthenticatedSessionIssuer($sessions, $this->createStub(AuthSessionPolicyProviderInterface::class),
+                new AuthenticationAdmission($this->createStub(IdentityProviderInterface::class),
+                    $this->createStub(AuthenticationGuardInterface::class))),
+            new AuthSessionGrantPublisher($sessions, new SessionCookieTransport(), $registry),
+            $responses,
+            new \Componenta\Auth\Session\Http\SessionDeniedResponseFactory(
+                $responses, new \Componenta\Auth\Http\AuthenticationChallenge('Session'),
+            ),
+        );
+        $request = (new ServerRequest('POST', '/'))->withParsedBody([]);
+        self::assertSame('Session', $handler->handle($request)->getHeaderLine('WWW-Authenticate'));
+        $denied = $handler->handle($request->withAttribute(AuthSession::class, $session)
+            ->withAttribute(IdentityInterface::class, $identity));
+        self::assertSame(403, $denied->getStatusCode());
+        self::assertSame('{"error":"invalid_credentials"}', (string) $denied->getBody());
+        self::assertFalse($denied->hasHeader('Set-Cookie'));
+    }
+
+    public function testAdditionalFactorKeepsLeadingZerosAndDoesNotAcceptMalformedCodes(): void
+    {
+        $subject = Uuid::fromString('018f6d5d-3f7a-7a9b-8c2f-123456789abc');
+        $actor = new readonly class($subject) implements IdentityInterface {
+            public function __construct(public UuidInterface $uuid) {}
+        };
+        $manager = $this->createMock(TotpManagerInterface::class);
+        $manager->expects(self::once())->method('verify')->with($subject, '001234')->willReturn(true);
+        $factor = new \Componenta\Auth\Totp\TotpFactor($manager, fn ($context) => $context->getAttribute('code'));
+        foreach ([null, 123456, '12345', ' 001234', '123456789'] as $code) {
+            self::assertNull($factor($actor, new \Componenta\Auth\Context(['code' => $code]))->evidence);
+        }
+        $result = $factor($actor, new \Componenta\Auth\Context(['code' => '001234']));
+        self::assertSame($actor, $result->subject);
+        self::assertSame(['totp'], $result->evidence->methods);
+    }
+
     /** @return iterable<string, array{bool, bool, bool, int|null}> */
     public static function outcomes(): iterable
     {

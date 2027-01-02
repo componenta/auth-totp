@@ -30,11 +30,16 @@ final readonly class DatabaseTotpManager implements TotpManagerInterface
         private string $table = 'auth_totp_credentials',
         private int $window = 1,
         private int $enrollmentTtlSeconds = 600,
+        private bool $strictTiming = false,
     ) {
         if (!TableName::isSimple($this->table)) {
             throw new \InvalidArgumentException(
                 'TOTP table name is invalid.',
             );
+        }
+
+        if ($this->strictTiming && $this->window !== 0) {
+            throw new \InvalidArgumentException('Strict TOTP timing requires a zero window.');
         }
 
         if ($this->window < 0 || $this->window > 2) {
@@ -178,7 +183,7 @@ final readonly class DatabaseTotpManager implements TotpManagerInterface
             $period = $credential->period;
             $digest = $credential->digest;
 
-            if (!self::validCode($code, $digits)) {
+            if (($this->strictTiming && $period > 30) || !self::validCode($code, $digits)) {
                 return false;
             }
 
@@ -210,6 +215,7 @@ final readonly class DatabaseTotpManager implements TotpManagerInterface
             $affected = $this->database->update($this->table)
                 ->where('subject_uuid', $subject)
                 ->where('pending_ciphertext', $pendingCiphertext)
+                ->where('pending_period', $period)
                 ->values([
                     'active_key_id' => self::stringValue(
                         $row,
@@ -293,7 +299,7 @@ final readonly class DatabaseTotpManager implements TotpManagerInterface
             $period = $credential->period;
             $digest = $credential->digest;
 
-            if (!self::validCode($code, $digits)) {
+            if (($this->strictTiming && $period > 30) || !self::validCode($code, $digits)) {
                 return null;
             }
 
@@ -328,6 +334,7 @@ final readonly class DatabaseTotpManager implements TotpManagerInterface
                 // A replacement factor may reuse the same time-step counter.
                 ->where('active_ciphertext', self::stringValue($row, 'active_ciphertext'))
                 ->where('active_key_id', self::stringValue($row, 'active_key_id'))
+                ->where('active_period', $period)
                 ->where('active_nonce', self::stringValue($row, 'active_nonce'));
 
             if ($lastUsedStep === null) {

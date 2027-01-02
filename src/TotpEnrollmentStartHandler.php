@@ -34,7 +34,7 @@ final readonly class TotpEnrollmentStartHandler implements RequestHandlerInterfa
         $identity = $request->getAttribute(IdentityInterface::class);
 
         if (!$identity instanceof IdentityInterface) {
-            return $this->responses->createResponse(401);
+            return $this->guard->unauthorized();
         }
 
         $body = $request->getParsedBody();
