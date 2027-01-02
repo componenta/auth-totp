@@ -17,6 +17,40 @@ use PHPUnit\Framework\TestCase;
 
 final class DatabaseTotpManagerTest extends TestCase
 {
+    public function testStrictTimingRejectsNeighbouringWindowsAtConstruction(): void
+    {
+        $database = $this->createStub(DatabaseInterface::class);
+        $clock = new FrozenClock('2030-01-01T00:00:00Z', 'UTC');
+        $keys = new TotpKeyring('k1', ['k1' => str_repeat('k', 32)]);
+        $this->expectException(\InvalidArgumentException::class);
+        new DatabaseTotpManager($database, $clock, $keys, strictTiming: true);
+    }
+
+    public function testStrictTimingChecksPersistedPeriodsOnEnrollmentAndUse(): void
+    {
+        self::requireSqlite();
+        $database = SqliteDatabaseFixture::create();
+        $clock = new FrozenClock('2030-01-01T00:00:00Z', 'UTC');
+        $keys = new TotpKeyring('k1', ['k1' => str_repeat('k', 32)]);
+        $strict = new DatabaseTotpManager($database, $clock, $keys, window: 0, strictTiming: true);
+        $subject = Uuid::fromString('018f6d5d-3f7a-7a9b-8c2f-123456789abc');
+        foreach ([15, 30, 31, 120] as $period) {
+            $enrollment = $strict->beginEnrollment($subject, 'User', 'Componenta');
+            $database->update('auth_totp_credentials')->values(['pending_period' => $period])->run();
+            $otp = self::totp($enrollment, $clock)->withPeriod($period);
+            $previous = $strict->find($subject);
+            self::assertSame($period <= 30, $strict->confirmEnrollment($subject, $otp->now()));
+            if ($period > 30) {
+                self::assertEquals($previous, $strict->find($subject));
+                self::assertTrue(self::manager($database, $clock)->confirmEnrollment($subject, $otp->now()));
+            }
+            self::assertSame($period, $strict->find($subject)?->period);
+            self::assertFalse($strict->verify($subject, $otp->now()));
+            $clock->advance("+$period seconds");
+            self::assertSame($period <= 30, $strict->verify($subject, $otp->now()));
+        }
+    }
+
     public function testTableNameIsCheckedBeforeTheVerificationWindow(): void
     {
         self::requireSqlite();

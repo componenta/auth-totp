@@ -1,6 +1,12 @@
 # Componenta Auth TOTP
 
-Encrypted TOTP enrollment and reauthentication for Componenta Auth 4.
+## Strict timing and required factors
+
+Choose `window: 0, strictTiming: true` together. Only the current step is accepted. Inventory persisted active and pending periods before deployment and securely re-enroll devices above 30 seconds. Ensure synchronized clocks. The default still accepts a one-step window. Confirmation consumes its step.
+
+Pass `(new TotpFactor($manager, $readCode))(...)` under the totp key to RequiredFactorsAuthenticator from componenta/auth ^5.1. Read the original string from the trusted request context. Check the owner before spending quota. Configure SessionDeniedResponseFactory for protected reauthentication. Use separate enrollment and replacement policies, and revoke prior access after replacement.
+
+Encrypted TOTP enrollment and reauthentication for Componenta Auth 5.
 
 The package uses `spomky-labs/otphp` for RFC 6238 verification and libsodium
 XChaCha20-Poly1305 for secret encryption at rest.
@@ -34,9 +40,9 @@ existing factor; rejected verification leaves the replay counter unchanged.
 
 ## Requirements
 
-PHP 8.4 or newer, `cycle/database ^2.24.2`, and the coordinated Componenta Auth 4 dependencies:
+PHP 8.4 or newer, `cycle/database ^2.24.2`, and the coordinated Componenta Auth 5 dependencies:
 `componenta/auth ^5.0`, `componenta/auth-session ^2.1` and
-`componenta/auth-session-http ^4.0`. The browser transport uses
+`componenta/auth-session-http ^4.3`. The browser transport uses
 `componenta/http-csrf-middleware ^4.0.2`. Unsafe CSRF-protected requests require
 valid Origin/Referer evidence and an admitted CSRF token.
 
