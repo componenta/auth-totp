@@ -16,7 +16,7 @@ use DateTimeZone;
 use OTPHP\TOTP;
 use Psr\Clock\ClockInterface;
 
-final readonly class DatabaseTotpManager implements TotpManagerInterface
+final readonly class DatabaseTotpManager implements TotpManagerInterface, PendingEnrollmentCancellationInterface
 {
     private const int DEFAULT_DIGITS = 6;
     private const int DEFAULT_PERIOD = 30;
@@ -382,24 +382,34 @@ final readonly class DatabaseTotpManager implements TotpManagerInterface
             ->run();
     }
 
+    #[\Override]
+    public function cancelPendingEnrollment(UuidInterface $subjectId): void
+    {
+        $this->clearPending($subjectId->toString(), null);
+    }
+
     private function clearPending(
         string $subjectId,
         #[\SensitiveParameter]
-        string $pendingCiphertext,
+        ?string $pendingCiphertext,
     ): void {
-        $this->database->update($this->table)
-            ->where('subject_uuid', $subjectId)
-            ->where('pending_ciphertext', $pendingCiphertext)
-            ->values([
-                'pending_key_id' => null,
-                'pending_nonce' => null,
-                'pending_ciphertext' => null,
-                'pending_digits' => null,
-                'pending_period' => null,
-                'pending_digest' => null,
-                'pending_created_at' => null,
-            ])
-            ->run();
+        $update = $this->database->update($this->table)->where('subject_uuid', $subjectId);
+        if ($pendingCiphertext === null) {
+            $update->where('pending_ciphertext', '!=', null);
+        } else {
+            // Expiry cleanup must never discard a newer enrollment.
+            $update->where('pending_ciphertext', $pendingCiphertext);
+        }
+        $update->values([
+            'pending_key_id' => null,
+            'pending_nonce' => null,
+            'pending_ciphertext' => null,
+            'pending_digits' => null,
+            'pending_period' => null,
+            'pending_digest' => null,
+            'pending_created_at' => null,
+        ])
+        ->run();
     }
 
     private function isCurrentStep(int $step, int $period, DateTimeImmutable $now): bool

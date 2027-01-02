@@ -17,6 +17,34 @@ use PHPUnit\Framework\TestCase;
 
 final class DatabaseTotpManagerTest extends TestCase
 {
+    public function testCancellingPendingEnrollmentIsScopedTransactionalAndPreservesTheActiveStep(): void
+    {
+        self::requireSqlite();
+        $database = SqliteDatabaseFixture::create();
+        $clock = new FrozenClock('2030-01-01T00:00:00Z', 'UTC');
+        $manager = self::manager($database, $clock);
+        $subject = Uuid::fromString('018f6d5d-3f7a-7a9b-8c2f-123456789abc');
+        $other = Uuid::fromString('018f6d5d-3f7a-7a9b-8c2f-123456789abd');
+        $active = self::totp($manager->beginEnrollment($subject, 'User', 'App'), $clock);
+        self::assertTrue($manager->confirmEnrollment($subject, $active->now()));
+        $pending = self::totp($manager->beginEnrollment($subject, 'User', 'App'), $clock);
+        $foreign = self::totp($manager->beginEnrollment($other, 'Other', 'App'), $clock);
+        self::assertInstanceOf(\Componenta\Auth\Totp\PendingEnrollmentCancellationInterface::class, $manager);
+        $database->begin();
+        try {
+            $manager->cancelPendingEnrollment($other);
+        } finally {
+            $database->rollback();
+        }
+        $manager->cancelPendingEnrollment($subject);
+        $manager->cancelPendingEnrollment($subject);
+        self::assertFalse($manager->confirmEnrollment($subject, $pending->now()));
+        self::assertTrue($manager->confirmEnrollment($other, $foreign->now()));
+        self::assertFalse($manager->verify($subject, $active->now()));
+        $clock->advance('+30 seconds');
+        self::assertTrue($manager->verify($subject, $active->now()));
+    }
+
     public function testStrictTimingRejectsNeighbouringWindowsAtConstruction(): void
     {
         $database = $this->createStub(DatabaseInterface::class);
